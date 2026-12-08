@@ -82,7 +82,7 @@
   /* 6 · moyenne, médiane, étendue */
   W.c6 = el => {
     el.innerHTML = box('Résumer une série', 'Écris des valeurs séparées par des points-virgules. Le simulateur trace le diagramme et calcule les indicateurs.',
-      `<label class="wg-sl wg-wide"><span>Valeurs</span><input type="text" id="c6-v" value="13 ; 22 ; 24 ; 22 ; 22 ; 25 ; 25 ; 25 ; 25 ; 23" inputmode="decimal"></label><div class="wg-svg" id="c6-g"></div><div class="wg-kpis" id="c6-k"></div>${defi('c6-x', 'Écris 5 valeurs de moyenne <b>10</b> et de médiane <b>8</b>.')}`);
+      `<label class="wg-sl wg-wide"><span>Valeurs</span><input type="text" id="c6-v" value="13 ; 22 ; 24 ; 22 ; 22 ; 25 ; 25 ; 25 ; 25 ; 23" inputmode="text"></label><div class="wg-svg" id="c6-g"></div><div class="wg-kpis" id="c6-k"></div>${defi('c6-x', 'Écris 5 valeurs de moyenne <b>10</b> et de médiane <b>8</b>.')}`);
     const up = () => { const v = el.querySelector('#c6-v').value.split(/[;\n]/).map(s => M.parse(s)).filter(Number.isFinite);
       if (!v.length) { el.querySelector('#c6-k').innerHTML = kpi('Valeurs', 'aucune'); return; }
       const s = v.slice().sort((a, b) => a - b), n = s.length, moy = v.reduce((a, b) => a + b, 0) / n, med = n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2, mx = Math.max(...v), mn = Math.min(...v), top = Math.max(1, mx) * 1.15;

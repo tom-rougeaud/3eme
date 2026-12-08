@@ -30,3 +30,8 @@ La version professeur (`build/maths-3e-serie-pro-professeur.pdf`) n’est pas pu
 Données réelles : Wikipédia (épisodes des Simpson, statue de l’Unicorn Gundam), Shueisha (One Piece), The Pokémon Company, JeChange et centre d’aide Netflix, CNC (fréquentation 2025), IFAB (lois du jeu). Les entreprises, clubs et jeux des exercices sont inventés.
 
 Tom Rougeaud · licence CC BY-NC 4.0.
+
+## Lecture des réponses saisies (déc. 2026)
+`shared/answer.js` (`MCVR`) lit toutes les saisies libres de l’appli : moins (`-` `−` `–` « moins »), virgule ou point, fraction `a/b` `a÷b`, fois `* × · x X`, puissance `^2` `²`, racine `√` `racine(`, phrases (« la réponse est 12 km »), unités (une unité fausse est refusée), expressions en x (comparées par calcul numérique), mots (oui/non, casse, accents). Une valeur déjà arrondie n’accepte pas un nombre plus long (8,54 pour 8,5). Aucun `eval`.
+Sur téléphone, une barre de touches (− / × ÷ ^ ² √ ( ) x π, et ABC/123 pour changer de clavier) apparaît au-dessus du clavier dans les champs de réponse.
+Contrôle : `node test-answers.js` fabrique des écritures justes (à accepter) et fausses (à refuser) pour toutes les questions ; résultat attendu : 0 refus à tort, 0 acceptation à tort.
