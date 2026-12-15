@@ -22,7 +22,8 @@ async def render(name, pdf):
             # ordre exact des blocs de chaque page du manuel (sert à l’appli : « page X du manuel », même déroulé)
             res['_blocks'] = await pg.evaluate('''() => { const o = []; [...document.querySelectorAll('#out .page')].forEach((p, i) => { p.querySelectorAll('.blk').forEach(b => {
                 const c = b.classList, num = () => { const n = b.querySelector('.exh .num'); return n ? n.textContent.trim() : ''; };
-                if (c.contains('op3')) o.push([i + 1, 'op', '']);
+                if (c.contains('flash')) o.push([i + 1, 'flash', String(b.querySelectorAll('li').length)]);
+                else if (c.contains('op3')) o.push([i + 1, 'op', '']);
                 else if (c.contains('dep3')) o.push([i + 1, 'dep', '']);
                 else if (c.contains('nt4') && b.dataset.lcn) o.push([i + 1, 'n', b.dataset.lcn]);
                 else if (b.dataset.eid && !c.contains('pool')) o.push([i + 1, 'x', b.dataset.eid, num()]);

@@ -87,6 +87,7 @@
       if (t === 's') { const sx = (c.scratch || [])[+raw.slice(1) - 1]; return ['🐱', `Exercice ${num} · Je programme${sx ? ' · ' + sx.titre : ''}`]; }
       if (t === 'p') { const p = findP(c, raw); return ['🧩', `Exercice ${num} · ${p ? p.titre : ''}`]; }
       const e = c.entraine.find(x => x.id === raw); return ['✏️', `Exercice ${num} · ${e ? genOf(c, e).titre : ''}`]; }
+    if (k === 'flash') return ['⚡', 'Pour garder la forme · calcul mental'];
     if (k === 'rs') return ['🧩', 'Je résous'];
     if (k === 'job') return ['🧑‍🔧', 'Les maths dans un métier'];
     if (k === 'point') return ['✅', 'Je fais le point · automatismes'];
@@ -122,9 +123,15 @@
   }
 
   /* une page du manuel : bandeau fixe « Page X », puis ses éléments dans l’ordre */
-  function renderItem(c, it) {
+  /* encart « type de contenu » : dit à l’élève s’il est dans la leçon, la méthode, un exercice, l’évaluation… */
+  const KINDS = { flash: ['k-bil', '⚡', 'Pour garder la forme · calcul mental'], op: ['k-ouv', '🎬', 'Ouverture du chapitre'], dep: ['k-dep', '🚀', 'Point de départ'], n: ['k-lec', '📘', 'Leçon · découvrir, méthode pas à pas, retenir'], m: ['k-mec', '🔧', 'Entraînement · calculs'], e: ['k-exo', '✏️', 'Exercice'], s: ['k-pro', '🐱', 'Programmation'], p: ['k-pbm', '🧩', 'Problème'], rs: ['k-pbm', '🧩', 'Problèmes'], job: ['k-job', '🧑‍🔧', 'Métier'], point: ['k-bil', '✅', 'Bilan et automatismes'], ev: ['k-eva', '🎯', 'Évaluation'] };
+  const kindOf = (c, it) => { const [k, id] = it; return k === 'x' ? KINDS[rawOf(c, id)[0]] : KINDS[k]; };
+  const kindTag = (c, it, num) => { const t = kindOf(c, it); return t ? `<p class="kindtag ${t[0]}"><span aria-hidden="true">${t[1]}</span> ${t[2]}${num ? ` · n° ${num}` : ''}</p>` : ''; };
+  function renderItem(c, it) { const h = renderItem0(c, it); return h ? kindTag(c, it, it[0] === 'x' ? it[2] : '') + h : h; }
+  function renderItem0(c, it) {
     const [k, id] = it;
     if (k === 'op') return openingApp(c);
+    if (k === 'flash') return flashApp(c, +id);
     if (k === 'dep') return depApp(c);
     if (k === 'n') return leconArt(c, c.notions[+id - 1], +id - 1);
     if (k === 'x') { const raw = rawOf(c, id), t = raw[0], n = +raw.slice(1);
@@ -138,17 +145,18 @@
     return '';
   }
   function pageView(c, p) {
+    CURP = p;
     const S = steps(c), i = S.findIndex(s => p >= s.p && p <= s.to); if (i < 0) return overview(c);
     const st = S[i], prev = S[i - 1], next = S[i + 1], mem = store.get('dernierePage', {}) || {}; mem[c.id] = st.p; store.set('dernierePage', mem);
     const last = S[S.length - 1].to, first = S[0].p;
     const bar = `<div class="pgbar c-${c.col}" role="navigation" aria-label="Page du manuel"><a class="pgb-s" href="${prev ? `#/${c.id}/p${prev.p}` : `#/${c.id}`}" aria-label="${prev ? 'Page précédente, page ' + prev.p : 'Sommaire du chapitre'}"><span aria-hidden="true">‹</span> ${prev ? 'p. ' + prev.p : 'Sommaire'}</a>
       <a class="pgb-m" href="#/${c.id}" aria-label="Sommaire du chapitre"><b>📖 ${st.to > st.p ? 'Pages ' : 'Page '}${pgTxt(st)}</b><small>du manuel · chap. ${c.n} (p. ${first}–${last}) · ☰ sommaire</small></a>
       <a class="pgb-s" href="${next ? `#/${c.id}/p${next.p}` : `#/${c.id}`}" aria-label="${next ? 'Page suivante, page ' + next.p : 'Fin du chapitre'}">${next ? 'p. ' + next.p : 'Fin'} <span aria-hidden="true">›</span></a></div>`;
-    const body = st.ev ? evalView(c) : st.items.map(it => renderItem(c, it)).join('');
+    const body = st.ev ? kindTag(c, ['ev', '']) + evalView(c) : st.items.map(it => renderItem(c, it)).join('');
     const nav = `<nav class="nextstep c-${c.col}">${next ? `<p>Page suivante du manuel</p><a class="btn big" href="#/${c.id}/p${next.p}">Page ${next.p} · ${esc(itemInfo(c, listed(c, next)[0] || next.items[0])[1])} →</a>`
       : `<p>Chapitre ${c.n} terminé ? Bravo !</p><a class="btn big" href="#/${c.id}">↺ Sommaire du chapitre</a>`}${prev ? `<p class="pgback"><a href="#/${c.id}/p${prev.p}">← Page ${prev.p}</a></p>` : ''}</nav>`
       + (next ? '' : `<p class="chnav2">${c.n > 1 ? `<a href="#/${CH[c.n - 2].id}">← Chapitre ${c.n - 1}</a>` : '<span></span>'}${c.n < CH.length ? `<a href="#/${CH[c.n].id}">Chapitre ${c.n + 1} →</a>` : ''}</p>`);
-    const hasNb = !st.ev && st.items.some(it => ['dep', 'x', 'point'].includes(it[0]) && !(it[0] === 'x' && /^(s|p)/.test(rawOf(c, it[1]))));
+    const hasNb = !st.ev && st.items.some(it => ['dep', 'x', 'point', 'flash'].includes(it[0]) && !(it[0] === 'x' && /^(s|p)/.test(rawOf(c, it[1]))));
     const mode = hasNb ? `<p class="modebar" role="group" aria-label="Nombres des exercices"><span>Nombres :</span><button class="btn sm ${alea() ? 'ghost' : ''}" data-nombres="manuel" aria-pressed="${!alea()}">📖 Ceux du manuel</button><button class="btn sm ${alea() ? '' : 'ghost'}" data-nombres="alea" aria-pressed="${alea()}">🎲 Aléatoires</button></p>` : '';
     return bar + mode + `<div class="tabbody pgbody">${body}</div>` + nav;
   }
@@ -176,6 +184,28 @@
   const AUTOS = {};
   const autoApp = c => { if (!window.MCVA) return ''; const seed = AUTOS[c.id] != null ? AUTOS[c.id] : (AUTOS[c.id] = seedFor(c.id + '-auto')), qs = window.MCVA.gen(c.id, seed, 10);
     return `<article class="auto c-${c.col}" data-c="${c.id}"><div class="ex-h"><span class="num2">⚡</span><span class="ex-t">Automatismes du brevet · 10 minutes, sans calculatrice</span><button class="btn sm ghost" data-auto-new>🔄 Nouvelles questions</button><button class="btn sm ghost" data-auto-man>📖 Celles du manuel</button></div><p class="cons">Comme la partie 1 du brevet : les automatismes du chapitre, puis d’autres automatismes. Réponds de tête, puis vérifie.</p><ol class="auto-q">${qs.map((q, j) => `<li class="aq" data-j="${j}"><p>${q.t}</p>${q.choices ? `<span class="chs">${q.choices.map((ch, k) => `<button class="ch" data-ak="${k}">${ch}</button>`).join('')}</span>` : `<input class="inp" inputmode="decimal" autocomplete="off" aria-label="Réponse ${j + 1}">`}<span class="afb" aria-live="polite"></span></li>`).join('')}</ol><div class="ex-act"><button class="btn" data-auto-check>Vérifier</button><span class="score"></span></div></article>`; };
+  /* ---------- « Pour garder la forme » : questions de calcul mental placées en bas de certaines pages du manuel ----------
+     Le manuel tire ses questions dans une réserve du chapitre (8 tirages de 40, sans doublon, hors automatismes du brevet),
+     et chaque page en prend la suite. L’appli refait la même réserve avec les mêmes graines : mêmes questions, même page. */
+  let CURP = 0; const FLS = {};
+  const flBase = c => FLS[c.id] != null ? FLS[c.id] : (FLS[c.id] = alea() ? rnd9() : 0);          // 0 = graines du manuel
+  function flashPool(c) {
+    if (!window.MCVA) return []; const b = flBase(c), sd = k => b ? (b + k * 7919) >>> 0 : fnv(c.id + '-flash' + k);
+    const au = window.MCVA.gen(c.id, b || fnv(c.id + '-auto'), 10), L = [];
+    [1, 2, 3, 4, 5, 6, 7, 8].forEach(k => window.MCVA.gen(c.id, sd(k), 40).forEach(q => L.push(q)));
+    return L.filter((q, i, a) => !au.some(z => z.t === q.t) && a.findIndex(z => z.t === q.t) === i).slice(0, 130);
+  }
+  /* rang de la première question d’un bloc : somme des blocs « garder la forme » des pages précédentes du chapitre */
+  function flashStart(c, p) { const P = pagesOf(c); let s = 0; Object.keys(P).map(Number).sort((x, y) => x - y).forEach(q => { if (q < p) P[q].forEach(it => { if (it[0] === 'flash') s += +it[1]; }); }); return s; }
+  const flashApp = (c, n) => { const qs = flashPool(c).slice(flashStart(c, CURP), flashStart(c, CURP) + n); if (!qs.length) return '';
+    return `<article class="auto flash3 c-${c.col}" data-c="${c.id}" data-p="${CURP}" data-n="${n}"><div class="ex-h"><span class="num2">⚡</span><span class="ex-t">Pour garder la forme · calcul mental, sans calculatrice</span><button class="btn sm ghost" data-fl-new>🔄 Nouvelles questions</button><button class="btn sm ghost" data-fl-man>📖 Celles du manuel</button></div><ol class="auto-q">${qs.map((q, j) => `<li class="aq" data-j="${j}"><p>${q.t}</p>${q.choices ? `<span class="chs">${q.choices.map((ch, k) => `<button class="ch" data-ak="${k}">${ch}</button>`).join('')}</span>` : `<input class="inp" inputmode="decimal" autocomplete="off" aria-label="Réponse ${j + 1}">`}<span class="afb" aria-live="polite"></span></li>`).join('')}</ol><div class="ex-act"><button class="btn" data-fl-check>Vérifier</button><span class="score"></span></div></article>`; };
+  document.addEventListener('click', e => { const t = e.target.closest('[data-fl-check],[data-fl-new],[data-fl-man]'); if (!t) return; const card = t.closest('.flash3'), c = byId[card.dataset.c]; CURP = +card.dataset.p;
+    if (!t.hasAttribute('data-fl-check')) { FLS[c.id] = t.hasAttribute('data-fl-man') ? 0 : rnd9(); const tmp = document.createElement('div'); tmp.innerHTML = flashApp(c, +card.dataset.n); card.replaceWith(tmp.firstElementChild); if (window.MCmathrun) window.MCmathrun.run(document); return; }
+    const qs = flashPool(c).slice(flashStart(c, CURP), flashStart(c, CURP) + +card.dataset.n); let ok = 0;
+    $$('.aq', card).forEach((li, j) => { const q = qs[j]; let good; if (q.choices) { const sel = $('.ch.sel', li); good = !!sel && +sel.dataset.ak === q.ok; } else { good = window.MCVR.judgeNum({ v: q.v, tol: q.tol, u: window.MCVR.unitFromText(q.a) }, $('.inp', li).value).ok; }
+      li.classList.toggle('ok', good); li.classList.toggle('ko', !good); $('.afb', li).innerHTML = good ? '✅' : `❌ <span class="sol">${q.a}</span>`; if (good) ok++; });
+    $('.score', card).textContent = `${ok} / ${qs.length}`; });
+  window.MCVFL = (cid, p) => { CURP = p; const c = byId[cid], s = flashStart(c, p), n = +(document.querySelector('.flash3') || { dataset: { n: 0 } }).dataset.n; return flashPool(c).slice(s, s + n); };   // pour les tests
   /* ---------- « Mécanique » : quatre petits calculs sans contexte pour chaque notion ---------- */
   const MSEED = {};
   const mechSet = (c, n) => { const k = c.id + '.' + n; if (!(window.MCVT && window.MCVT.MECH && window.MCVT.MECH[k])) return null; return window.MCVT.mech(c.id, n, MSEED[k] != null ? MSEED[k] : (MSEED[k] = seedFor(`${c.id}-m${n}`))); };
@@ -447,7 +477,7 @@
     const t = e.target.closest('button, [data-say]'); if (!t) return;
     if (t.dataset.gmode) { GLO.mode = t.dataset.gmode; $$('[data-gmode]').forEach(b => { b.classList.toggle('on', b === t); b.setAttribute('aria-pressed', b === t); }); $('#glo-list').innerHTML = gloList(); return; }
     if (t.dataset.say) { const el = $(t.dataset.say); if (el) { const cl = el.cloneNode(true); cl.querySelectorAll('.kx').forEach(k => k.replaceWith(' ' + (k.dataset.t || '') + ' ')); cl.querySelectorAll('.say, .t3').forEach(b => b.remove()); speak(cl.textContent); } return; }
-    if (t.dataset.nombres) { store.set('modeAlea', t.dataset.nombres === 'alea'); [SEEDS, MSEED, AUTOS].forEach(o => Object.keys(o).forEach(k => delete o[k])); render(); return; }
+    if (t.dataset.nombres) { store.set('modeAlea', t.dataset.nombres === 'alea'); [SEEDS, MSEED, AUTOS, FLS].forEach(o => Object.keys(o).forEach(k => delete o[k])); render(); return; }
     if (t.hasAttribute('data-sais')) { const b = $('.saisbox'); b.hidden = !b.hidden; return; }
     // départ
     if (t.dataset.dk != null && DEP) { const li = t.closest('.dq'), j = +li.dataset.j, q = DEP.d.qs[j], ok = +t.dataset.dk === q.ok; $$('.ch', li).forEach(b => b.classList.toggle('sel', b === t)); depAnswer(j, ok, ok ? `${bravo()} ${q.a !== q.choices[q.ok] ? `(${q.a})` : ''}` : '❌ Pas encore : relis le document.'); return; }

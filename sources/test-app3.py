@@ -96,15 +96,15 @@ async def run(p, vw, vh, label, full):
                 good = await page.evaluate(f"document.querySelectorAll('{rs} .rsi.good').length")
                 if good != n or n == 0: bad(f'{label} {cid} résolu à compléter : {good}/{n}')
                 else: stats['rs2'] += 1
-            if await page.query_selector('.auto'):
+            if await page.query_selector('.auto:not(.flash3)'):
                 aq = await page.evaluate(f"MCVAUTO('{cid}')")
                 for j, q in enumerate(aq):
                     if q.get('choices'):
-                        await page.click(f'.aq[data-j="{j}"] .ch[data-ak="{q["ok"]}"]'); continue
+                        await page.click(f'.auto:not(.flash3) .aq[data-j="{j}"] .ch[data-ak="{q["ok"]}"]'); continue
                     v = await page.evaluate(f"({FR})({q['v']})")
-                    await page.fill(f'.aq[data-j="{j}"] .inp', v)
+                    await page.fill(f'.auto:not(.flash3) .aq[data-j="{j}"] .inp', v)
                 await page.click('[data-auto-check]')
-                ok = await page.evaluate("document.querySelectorAll('.aq.ok').length")
+                ok = await page.evaluate("document.querySelectorAll('.auto:not(.flash3) .aq.ok').length")
                 if ok != 10: bad(f'{label} {cid} automatismes : {ok}/10 justes')
                 else: stats['auto'] = stats.get('auto', 0) + 1
             if True:

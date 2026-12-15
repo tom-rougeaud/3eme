@@ -246,3 +246,6 @@ body.kb-on{padding-bottom:64px}
 @media print{.pgbar{display:none}}
 .modebar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px;font:800 14px 'Nunito Sans',system-ui,sans-serif;color:#4A5275}
 .modebar .btn.sm{min-height:40px}
+/* encart « type de contenu » : une bande colorée au-dessus de chaque élément de la page du manuel */
+.kindtag{display:inline-flex;align-items:center;gap:6px;margin:14px 0 6px;padding:5px 14px;border-radius:99px;font:900 13px 'Nunito Sans',system-ui,sans-serif;text-transform:uppercase;letter-spacing:.05em;color:#fff;background:#4A5275}
+.kindtag.k-ouv{background:#4F2390}.kindtag.k-dep{background:#08767C}.kindtag.k-lec{background:#1D5FC2}.kindtag.k-mec{background:#7A3A00}.kindtag.k-exo{background:#14572F}.kindtag.k-pro{background:#AA2272}.kindtag.k-pbm{background:#B8336A}.kindtag.k-job{background:#545B7A}.kindtag.k-bil{background:#1E7F45}.kindtag.k-eva{background:#C2332A}
