@@ -1,4 +1,4 @@
-"""Test de bout en bout de l’appli 3ème Prépa-Métiers : 10 chapitres × 6 onglets, et les 3 sujets blancs du brevet, deux largeurs d’écran.
+"""Test de bout en bout de l’appli 3ème Prépa-Métiers : 10 chapitres, page du manuel par page du manuel, + la page « hors manuel », et les 3 sujets blancs du brevet, deux largeurs d’écran.
    On répond juste partout (départ, résolu à compléter, supports, problèmes, contrôle blanc) et on vérifie
    qu’une erreur fréquente reçoit bien son message d’explication."""
 import asyncio, sys
@@ -6,7 +6,6 @@ from playwright.async_api import async_playwright
 
 URL = 'file://' + (sys.argv[1] if len(sys.argv) > 1 else '/home/claude/3eme/index.html')
 SHOTS = sys.argv[2] if len(sys.argv) > 2 else None
-TABS = ['depart', 'notions', 'methodes', 'problemes', 'evaluer']
 problems = []
 stats = {'dep': 0, 'tr': 0, 'trerr': 0, 'rs2': 0, 'pbq': 0, 'ev': 0, 'temps': 0, 'tap': 0}
 
@@ -44,14 +43,25 @@ async def run(p, vw, vh, label, full):
     await overflow(page, f'{label} accueil')
     for c in data['chapitres']:
         cid = c['id']
-        for t in TABS:
-            await page.goto(f"{URL}#/{cid}/{t}")
+        steps = await page.evaluate("(c) => { const P = JSON.parse(document.getElementById('mcv-data').textContent).pages.ch[c].pages; return Object.keys(P).map(Number).sort((a, b) => a - b); }", cid)
+        evp = [p for p in steps if any(it[0] in ('ev', 'evx') for it in data['pages']['ch'][cid]['pages'][str(p)])]
+        todo = [(str(p), p) for p in steps if not (p in evp and p != evp[0])] + [('bonus', 0)]
+        for t, pn in todo:
+            await page.goto(f"{URL}#/{cid}/" + ('bonus' if t == 'bonus' else f'p{pn}'))
             await page.wait_for_timeout(80)
             await overflow(page, f"{label} {cid}/{t}")
-            if SHOTS and cid in ('c1', 'c5', 'c7'):
-                await page.screenshot(path=f"{SHOTS}/{label}-{cid}-{t}.png", full_page=True)
+            if SHOTS and cid in ('c1', 'c5', 'c7') and t in ('9', '10', '11', '21', '22', 'bonus'):
+                await page.screenshot(path=f"{SHOTS}/{label}-{cid}-p{t}.png", full_page=True)
+            if t != 'bonus':
+                # conformité au manuel : bandeau « Page X », numéros d’exercices, éléments de la page
+                bar = await page.inner_text('.pgbar .pgb-m b')
+                if f'{pn}' not in bar.replace('Pages', '').replace('Page', '').replace('–', ' ').split(): bad(f'{label} {cid} p.{pn} : bandeau « {bar} »')
+                nums = await page.evaluate("[...document.querySelectorAll('.pgbody .ex-h .num2')].map(e => e.textContent.trim()).filter(t => /^\\d+$/.test(t))")
+                want = [it[2] for it in data['pages']['ch'][cid]['pages'][str(pn)] if it[0] == 'x']
+                if t != str(evp[0] if evp else 0) and nums != want: bad(f'{label} {cid} p.{pn} : numéros {nums} au lieu de {want}')
+                stats['pages'] = stats.get('pages', 0) + 1
             if not full: continue
-            if t == 'depart':
+            if await page.query_selector('#dep'):
                 d = await page.evaluate("MCVAPP.dep()")
                 for j, q in enumerate(d['qs']):
                     li = f'.dq[data-j="{j}"]'
@@ -65,7 +75,7 @@ async def run(p, vw, vh, label, full):
                 ok = await page.evaluate("document.querySelectorAll('.dq.ok').length")
                 if ok != len(d['qs']): bad(f'{label} {cid} départ : {ok}/{len(d["qs"])} justes')
                 else: stats['dep'] += 1
-            if t == 'notions':
+            if await page.query_selector('.nt'):
                 for art in await page.query_selector_all('.nt'):
                     for _ in range(4):
                         bt = await art.query_selector('[data-temps]')
@@ -76,7 +86,7 @@ async def run(p, vw, vh, label, full):
                     else: stats['temps'] += 1
                     for b3 in await art.query_selector_all('[data-amoi]'): await b3.click()
                     if await art.evaluate("a => [...a.querySelectorAll('.amoi-a')].some(x => x.hidden)"): bad(f'{label} {cid} leçon : réponse « À moi » cachée')
-            if t == 'methodes':
+            if t == 'bonus':
                 rs = '#rs2'
                 n = await page.evaluate(f"document.querySelectorAll('{rs} .rsi').length")
                 for k in range(n):
@@ -86,7 +96,7 @@ async def run(p, vw, vh, label, full):
                 good = await page.evaluate(f"document.querySelectorAll('{rs} .rsi.good').length")
                 if good != n or n == 0: bad(f'{label} {cid} résolu à compléter : {good}/{n}')
                 else: stats['rs2'] += 1
-            if t == 'notions':
+            if await page.query_selector('.auto'):
                 aq = await page.evaluate(f"MCVAUTO('{cid}')")
                 for j, q in enumerate(aq):
                     if q.get('choices'):
@@ -97,7 +107,8 @@ async def run(p, vw, vh, label, full):
                 ok = await page.evaluate("document.querySelectorAll('.aq.ok').length")
                 if ok != 10: bad(f'{label} {cid} automatismes : {ok}/10 justes')
                 else: stats['auto'] = stats.get('auto', 0) + 1
-                for e in c['entraine']:
+            if True:
+                for e in [e for e in c['entraine'] if await page.query_selector(f'#ex-{e["id"]}')]:
                     card = f'#ex-{e["id"]}'
                     g = await page.evaluate(f"(() => {{ const s = MCVAPP.seeds['{cid}{e['id']}']; return MCVT.tr('{e['gen']}', s); }})()")
                     # 1. une erreur fréquente reçoit son explication
@@ -122,10 +133,10 @@ async def run(p, vw, vh, label, full):
                     else: stats['tr'] += 1
                     await page.click(f'{card} [data-hint]')
                     if not await page.query_selector(f'{card} .hint1'): bad(f'{label} {cid} {e["id"]} : pas d’indice')
-            if t == 'notions':
+            if True:
                 for n in range(1, len(c['notions']) + 1):
                     card = f'.mech3[data-c="{cid}"][data-n="{n}"]'
-                    if not await page.query_selector(card): bad(f'{label} {cid} notion {n} : pas de mécanique'); continue
+                    if not await page.query_selector(card): continue
                     ans = await page.evaluate("""([cid, n]) => { const h = s => { let x = 2166136261; for (const ch of s) { x ^= ch.charCodeAt(0); x = Math.imul(x, 16777619); } return x >>> 0; };
                       return window.MCVT.mech(cid, n, h(`${cid}-m${n}`)).items.map(it => it.vs ? it.vs.join(' ; ') : it.v != null ? String(it.v).replace('.', ',') : it.a); }""", [cid, n])
                     inputs = await page.query_selector_all(f'{card} .mq3 .inp')
@@ -137,8 +148,8 @@ async def run(p, vw, vh, label, full):
                     else: stats['mech'] = stats.get('mech', 0) + 1
                     await page.click(f'{card} [data-mech-new]')
                     if len(await page.query_selector_all(f'{card} .mq3')) != 4: bad(f'{label} {cid} notion {n} : autres calculs')
-            if t == 'problemes':
-                for pr in c['probs']:
+            if True:
+                for pr in [pr for pr in c['probs'] if await page.query_selector(f'#ex-{pr["id"]}')]:
                     card = f'#ex-{pr["id"]}'
                     for j, q in enumerate(pr['qs']):
                         if q.get('v') is None: continue
@@ -150,7 +161,7 @@ async def run(p, vw, vh, label, full):
                     if pr.get('hints'):
                         await page.click(f'{card} [data-phint]')
                         if not await page.query_selector(f'{card} .hint1'): bad(f'{label} {cid} {pr["id"]} : pas d’indice')
-            if t == 'evaluer':
+            if await page.query_selector('[data-ev="rendre"]'):
                 await fill_copy(page, c['eval'])
                 note = await page.inner_text('#ev-res .big3')
                 if note.strip() != '20 / 20': bad(f'{label} {cid} évaluation brevet : {note}')

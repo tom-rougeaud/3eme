@@ -7,10 +7,18 @@
   const APP = 'mcv3e', VER = 'v1', KEY = k => `${APP}.${VER}.${k}`;
   const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  const PG = DATA.pages || {};
-  const pgChip = (c, k, id) => { const m = PG[c.id]; const v = m && (id == null ? m[k] : (m[k] || {})[id]); return v ? `<span class="pgref" title="Page du manuel imprimé">📖 p. ${v}</span>` : ''; };
+  /* ---------- pages du manuel imprimé (relevées à la fabrication du PDF : content/pages3.json) ---------- */
+  const PCH = (DATA.pages && DATA.pages.ch) || {};
+  const pagesOf = c => (PCH[c.id] || { pages: {} }).pages;
+  /* page du manuel où se trouve un élément : kind 'n' (notion), 'x' (exercice, id complet), 'dep', 'point', 'ev', 'evx' */
+  const findPg = (c, kind, id) => { const P = pagesOf(c); for (const p of Object.keys(P).map(Number).sort((a, b) => a - b)) if (P[p].some(it => it[0] === kind && (id == null || String(it[1]) === String(id)))) return p; return 0; };
+  const pgChip = (c, k, id) => { const v = findPg(c, k, k === 'x' ? c.id + '-' + id : id); return v ? `<span class="pgref" title="Page du manuel imprimé">📖 p. ${v}</span>` : ''; };
+  /* numéro d’un exercice dans le manuel imprimé : raw = 'm1' (mécanique), 'e2', 's1' (Scratch), 'p3' (problème) */
+  const exNum = (c, raw) => { const P = pagesOf(c); for (const p in P) for (const it of P[p]) if (it[0] === 'x' && it[1] === c.id + '-' + raw) return it[2]; return ''; };
   const CH = DATA.chapitres, byId = Object.fromEntries(CH.map(c => [c.id, c]));
   const rnd9 = () => Math.floor(Math.random() * 1e9);
+  /* nombres du manuel (même graine que la fabrication du PDF) ou nombres aléatoires (mode projection / différenciation) */
+  const fnv = t => { let h = 2166136261; for (const ch of t) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 
   /* ---------- stockage local, avec repli en mémoire ---------- */
   const MEM = {};
@@ -21,6 +29,8 @@
   };
   const prog = () => store.get('progression', {});
   const setProg = (cid, ex, val) => { const p = prog(); p[cid] = p[cid] || {}; p[cid][ex] = Object.assign({}, p[cid][ex], val, { date: new Date().toISOString().slice(0, 10) }); store.set('progression', p); };
+  const alea = () => !!store.get('modeAlea', false);
+  const seedFor = key => alea() ? rnd9() : fnv(key);
   const prefs = () => store.get('preferences', { texte: 1 });
 
   /* ---------- lecture à voix haute (voix de l’appareil, rien n’est envoyé) ---------- */
@@ -39,7 +49,7 @@
   /* ---------- progression et « Je sais faire » ---------- */
   const doneOf = (c, id) => { if (/^n\d/.test(id)) return !!((prog()[c.id] || {})['lc' + id.slice(1)] || {}).ok; const s = (prog()[c.id] || {})[id] || {}; return !!(s.fait || s.ok); };
   const progressOf = c => { const ids = [...c.entraine.map(e => e.id), ...c.probs.map(p => p.id)]; const done = ids.filter(id => doneOf(c, id)).length; return { done, total: ids.length, pct: Math.round(done / ids.length * 100) }; };
-  const saisList = c => `<ul class="sais">${c.bilan.map(([t, ids]) => { const ok = ids.every(id => doneOf(c, id)); return `<li class="${ok ? 'on' : ''}"><span class="sk">${ok ? '✓' : ''}</span><span>${t}</span></li>`; }).join('')}</ul>`;
+  const saisList = c => `<ul class="sais">${c.bilan.map(([t, ids]) => { const ok = ids.every(id => doneOf(c, id)); const ns = ids.map(id => exNum(c, id)).filter(Boolean); return `<li class="${ok ? 'on' : ''}"><span class="sk">${ok ? '✓' : ''}</span><span>${t}${ns.length ? ` <small class="sk-ex">exercice${ns.length > 1 ? 's' : ''} ${ns.join(', ')}</small>` : ''}</span></li>`; }).join('')}</ul>`;
 
   /* ---------- accueil ---------- */
   function home() {
@@ -51,21 +61,110 @@
   }
 
   /* ---------- chapitre ---------- */
-  const TABS = [['depart', '🚀 Départ'], ['notions', '📘 Notions'], ['methodes', '🧭 Méthodes'], ['problemes', '🧩 Problèmes'], ['evaluer', '🎯 S’évaluer']];
-  const ALIAS = { lecon: 'notions', entrainement: 'notions' };
+  /* ---------- le chapitre, dans l’ordre exact du manuel imprimé ----------
+     Une « page » de l’appli = une page du manuel (mêmes exercices, mêmes numéros, même ordre).
+     L’évaluation (2 pages dans le manuel) forme un seul écran, car elle se rend d’un seul coup. */
   const pdfOf = c => DATA.pdfch ? DATA.pdfch.replace('{n}', c.n) : '';
-  function chapter(c, tab) {
-    tab = ALIAS[tab] || tab; tab = TABS.some(t => t[0] === tab) ? tab : 'depart';
-    const head = `<section class="chead2 c-${c.col}"><a class="back" href="#/">← Chapitres</a><p class="ck">Chapitre ${c.n} · ${esc(c.dom)}</p><h1>${c.icone} ${esc(c.titre)}</h1><p class="sous">${esc(c.sous || '')}</p>
-      <p class="hbtns">${pdfOf(c) ? `<a class="btn ghost" href="${pdfOf(c)}" download>📄 PDF du chapitre</a>` : ''}<button class="btn ghost" data-sais>✅ Je sais faire</button></p><div class="saisbox" hidden>${saisList(c)}</div></section>
-      <nav class="tabs c-${c.col}" role="tablist">${TABS.map(([k, l]) => `<a role="tab" href="#/${c.id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${l}</a>`).join('')}</nav>`;
-    let body = '';
-    if (tab === 'depart') body = departView(c);
-    if (tab === 'notions') body = notionsView(c);
-    if (tab === 'methodes') body = methodesView(c);
-    if (tab === 'problemes') body = `<p class="hint">Je lis tout l’énoncé, je surligne les données, je dis avec mes mots ce que je cherche. Puis je réponds question par question.</p>` + c.probs.map((p, i) => probCard(c, p, i + 1)).join('') + metierCard(c);
-    if (tab === 'evaluer') body = evalView(c);
-    return head + `<div class="tabbody">${body}</div>` + nextStep(c, tab);
+  const rawOf = (c, eid) => eid.slice(c.id.length + 1);                      // 'c1-m2' → 'm2'
+  function steps(c) {
+    const P = pagesOf(c), out = [];
+    Object.keys(P).map(Number).sort((a, b) => a - b).forEach(p => {
+      const items = P[p], isEv = items.some(it => it[0] === 'ev' || it[0] === 'evx');
+      if (isEv) { const last = out[out.length - 1]; if (last && last.ev) last.to = p; else out.push({ p, to: p, ev: true, items }); }
+      else out.push({ p, to: p, items });
+    });
+    return out;
+  }
+  const pgTxt = st => st.to > st.p ? `${st.p}–${st.to}` : `${st.p}`;
+  /* icône et intitulé d’un élément d’une page du manuel */
+  function itemInfo(c, it) {
+    const [k, id, num] = it;
+    if (k === 'op') return ['🎬', 'Ouverture du chapitre'];
+    if (k === 'dep') return ['🚀', 'Point de départ'];
+    if (k === 'n') return ['📘', `Notion ${id} · ${c.notions[+id - 1].titre}`];
+    if (k === 'x') { const raw = rawOf(c, id), t = raw[0];
+      if (t === 'm') { const m = mechSet(c, +raw.slice(1)); return ['🔧', `Exercice ${num} · Mécanique${m ? ' · ' + m.titre : ''}`]; }
+      if (t === 's') { const sx = (c.scratch || [])[+raw.slice(1) - 1]; return ['🐱', `Exercice ${num} · Je programme${sx ? ' · ' + sx.titre : ''}`]; }
+      if (t === 'p') { const p = findP(c, raw); return ['🧩', `Exercice ${num} · ${p ? p.titre : ''}`]; }
+      const e = c.entraine.find(x => x.id === raw); return ['✏️', `Exercice ${num} · ${e ? genOf(c, e).titre : ''}`]; }
+    if (k === 'rs') return ['🧩', 'Je résous'];
+    if (k === 'job') return ['🧑‍🔧', 'Les maths dans un métier'];
+    if (k === 'point') return ['✅', 'Je fais le point · automatismes'];
+    return ['🎯', 'S’évaluer au format du brevet'];
+  }
+  /* éléments d’une page qui méritent une ligne dans le sommaire (on laisse de côté les simples intertitres) */
+  const listed = (c, st) => st.ev ? [['ev', '']] : st.items.filter(it => !['rs', 'job', 'bilan', 'evx'].includes(it[0]) || st.items.length === 1);
+  /* une page est « faite » quand tout ce qui s’y suit (notion vue, exercice réussi, évaluation tentée) est fait */
+  function itemDone(c, it) {
+    const [k, id] = it, p = prog()[c.id] || {};
+    if (k === 'dep') return !!(p.dep || {}).ok;
+    if (k === 'n') return !!(p['lc' + id] || {}).ok;
+    if (k === 'ev') return ((p.ev || {}).best) != null;
+    if (k === 'x') { const raw = rawOf(c, id); if (/^[ep]/.test(raw)) return doneOf(c, raw); }
+    return null;                                                             // non suivi (mécanique, Scratch, intertitres)
+  }
+  function stepDone(c, st) { const r = (st.ev ? [['ev', '']] : st.items).map(it => itemDone(c, it)).filter(v => v != null); return r.length ? r.every(Boolean) : null; }
+  const lastPg = c => (store.get('dernierePage', {}) || {})[c.id];
+
+  /* en-tête du chapitre (sans onglets : le déroulé est celui du manuel) */
+  const chHead = c => `<section class="chead2 c-${c.col}"><a class="back" href="#/">← Chapitres</a><p class="ck">Chapitre ${c.n} · ${esc(c.dom)}</p><h1>${c.icone} ${esc(c.titre)}</h1><p class="sous">${esc(c.sous || '')}</p>
+      <p class="hbtns">${pdfOf(c) ? `<a class="btn ghost" href="${pdfOf(c)}" download>📄 PDF du chapitre</a>` : ''}<button class="btn ghost" data-sais>✅ Je sais faire</button></p><div class="saisbox" hidden>${saisList(c)}</div></section>`;
+
+  /* sommaire du chapitre : la liste des pages du manuel, dans l’ordre */
+  function overview(c) {
+    const S = steps(c); if (!S.length) return `<p class="panel">Le déroulé de ce chapitre n’est pas disponible.</p>`;
+    const lp = lastPg(c), go = lp && S.some(s => s.p === lp) ? lp : S[0].p, first = go === S[0].p;
+    const rows = S.map(st => { const d = stepDone(c, st);
+      return `<a class="pgrow c-${c.col}${d ? ' done' : ''}" href="#/${c.id}/p${st.p}"><span class="pgn"><small>page</small>${pgTxt(st)}</span><span class="pgl">${listed(c, st).map(it => { const [ic, t] = itemInfo(c, it); return `<span class="pgl1"><i>${ic}</i>${esc(t)}</span>`; }).join('')}</span><span class="pgd" aria-label="${d ? 'fait' : ''}">${d ? '✓' : '›'}</span></a>`; }).join('');
+    return `<div class="panel pgintro"><p><b>📖 L’appli suit le manuel imprimé, page par page.</b> Chaque écran porte le numéro de la page du manuel : <b>pages ${S[0].p} à ${S[S.length - 1].to}</b> pour ce chapitre. Même ordre, mêmes numéros d’exercices que sur le papier.</p><p><a class="btn big" href="#/${c.id}/p${go}">${first ? `▶ Commencer à la page ${S[0].p}` : `↩ Reprendre à la page ${go}`}</a></p></div>
+      <h2 class="etape">Les pages du chapitre ${c.n}</h2><nav class="pgl-list" aria-label="Pages du chapitre">${rows}</nav>
+      <h2 class="etape">Dans l’appli, en plus du manuel</h2><p class="small">Ces écrans n’existent pas dans le manuel imprimé : ils sont là pour aller plus loin.</p><p><a class="btn ghost" href="#/${c.id}/bonus">🧭 Méthode résolue, simulateur et mots à connaître</a> <a class="btn ghost" href="#/de-4e">🔗 Ce que tu sais déjà</a></p>`;
+  }
+
+  /* une page du manuel : bandeau fixe « Page X », puis ses éléments dans l’ordre */
+  function renderItem(c, it) {
+    const [k, id] = it;
+    if (k === 'op') return openingApp(c);
+    if (k === 'dep') return depApp(c);
+    if (k === 'n') return leconArt(c, c.notions[+id - 1], +id - 1);
+    if (k === 'x') { const raw = rawOf(c, id), t = raw[0], n = +raw.slice(1);
+      if (t === 'm') return mechApp(c, n);
+      if (t === 's') return scratchCard(c, c.scratch[n - 1], n - 1);
+      if (t === 'p') return probCard(c, findP(c, raw), exNum(c, raw));
+      const e = c.entraine.find(x => x.id === raw); return trCard(c, e, c.entraine.indexOf(e)); }
+    if (k === 'rs') return `<div class="rsh c-${c.col}"><span>🧩</span><div><b>Je résous</b><p>Des situations de pop culture, avec de vraies données. Je lis tout l’énoncé, je surligne les données, je dis ce que je cherche.</p></div></div>`;
+    if (k === 'job') return metierCard(c);
+    if (k === 'point') return `<article class="pt c-${c.col}"><div class="ex-h"><span class="num2">✅</span><span class="ex-t">Je fais le point</span></div><p class="cons">Je coche quand je sais faire seul. L’appli coche aussi cette liste au fil des réussites.</p>${saisList(c)}</article>` + autoApp(c);
+    return '';
+  }
+  function pageView(c, p) {
+    const S = steps(c), i = S.findIndex(s => p >= s.p && p <= s.to); if (i < 0) return overview(c);
+    const st = S[i], prev = S[i - 1], next = S[i + 1], mem = store.get('dernierePage', {}) || {}; mem[c.id] = st.p; store.set('dernierePage', mem);
+    const last = S[S.length - 1].to, first = S[0].p;
+    const bar = `<div class="pgbar c-${c.col}" role="navigation" aria-label="Page du manuel"><a class="pgb-s" href="${prev ? `#/${c.id}/p${prev.p}` : `#/${c.id}`}" aria-label="${prev ? 'Page précédente, page ' + prev.p : 'Sommaire du chapitre'}"><span aria-hidden="true">‹</span> ${prev ? 'p. ' + prev.p : 'Sommaire'}</a>
+      <a class="pgb-m" href="#/${c.id}" aria-label="Sommaire du chapitre"><b>📖 ${st.to > st.p ? 'Pages ' : 'Page '}${pgTxt(st)}</b><small>du manuel · chap. ${c.n} (p. ${first}–${last}) · ☰ sommaire</small></a>
+      <a class="pgb-s" href="${next ? `#/${c.id}/p${next.p}` : `#/${c.id}`}" aria-label="${next ? 'Page suivante, page ' + next.p : 'Fin du chapitre'}">${next ? 'p. ' + next.p : 'Fin'} <span aria-hidden="true">›</span></a></div>`;
+    const body = st.ev ? evalView(c) : st.items.map(it => renderItem(c, it)).join('');
+    const nav = `<nav class="nextstep c-${c.col}">${next ? `<p>Page suivante du manuel</p><a class="btn big" href="#/${c.id}/p${next.p}">Page ${next.p} · ${esc(itemInfo(c, listed(c, next)[0] || next.items[0])[1])} →</a>`
+      : `<p>Chapitre ${c.n} terminé ? Bravo !</p><a class="btn big" href="#/${c.id}">↺ Sommaire du chapitre</a>`}${prev ? `<p class="pgback"><a href="#/${c.id}/p${prev.p}">← Page ${prev.p}</a></p>` : ''}</nav>`
+      + (next ? '' : `<p class="chnav2">${c.n > 1 ? `<a href="#/${CH[c.n - 2].id}">← Chapitre ${c.n - 1}</a>` : '<span></span>'}${c.n < CH.length ? `<a href="#/${CH[c.n].id}">Chapitre ${c.n + 1} →</a>` : ''}</p>`);
+    const hasNb = !st.ev && st.items.some(it => ['dep', 'x', 'point'].includes(it[0]) && !(it[0] === 'x' && /^(s|p)/.test(rawOf(c, it[1]))));
+    const mode = hasNb ? `<p class="modebar" role="group" aria-label="Nombres des exercices"><span>Nombres :</span><button class="btn sm ${alea() ? 'ghost' : ''}" data-nombres="manuel" aria-pressed="${!alea()}">📖 Ceux du manuel</button><button class="btn sm ${alea() ? '' : 'ghost'}" data-nombres="alea" aria-pressed="${alea()}">🎲 Aléatoires</button></p>` : '';
+    return bar + mode + `<div class="tabbody pgbody">${body}</div>` + nav;
+  }
+  /* « hors manuel » : exercice résolu, simulateur, mots à connaître, ce que tu sais déjà */
+  const bonusView = c => `<p class="hint">📎 <b>Hors manuel.</b> Ces écrans n’existent pas dans le manuel imprimé. Le déroulé du manuel, page par page, est dans <a href="#/${c.id}">le sommaire du chapitre</a>.</p>` + methodesView(c) + motsApp(c) + pontApp(c);
+  /* anciens liens (onglets) : ils mènent à la page du manuel qui convient */
+  function chapter(c, sub) {
+    const S = steps(c); let p = 0;
+    if (/^p\d+$/.test(sub || '')) p = +sub.slice(1);
+    else if (sub === 'bonus') return chHead(c) + bonusView(c);
+    else if (sub === 'depart') p = (S[0] || {}).p;
+    else if (sub === 'notions' || sub === 'lecon' || sub === 'entrainement') p = findPg(c, 'n', 1);
+    else if (sub === 'methodes') return chHead(c) + bonusView(c);
+    else if (sub === 'problemes') p = findPg(c, 'rs');
+    else if (sub === 'evaluer') p = findPg(c, 'ev');
+    return chHead(c) + (p ? pageView(c, p) : overview(c));
   }
 
   /* ---------- « Ce que tu sais déjà » ---------- */
@@ -75,26 +174,25 @@
 
   /* ---------- zone « Automatismes » : 5 questions flash, nouvelles à chaque tirage ---------- */
   const AUTOS = {};
-  const autoApp = c => { if (!window.MCVA) return ''; const seed = AUTOS[c.id] || (AUTOS[c.id] = rnd9()), qs = window.MCVA.gen(c.id, seed, 10);
-    return `<article class="auto c-${c.col}" data-c="${c.id}"><div class="ex-h"><span class="num2">⚡</span><span class="ex-t">Automatismes du brevet · 10 minutes, sans calculatrice</span><button class="btn sm ghost" data-auto-new>🔄 Nouvelles questions</button></div><p class="cons">Comme la partie 1 du brevet : les automatismes du chapitre, puis d’autres automatismes. Réponds de tête, puis vérifie.</p><ol class="auto-q">${qs.map((q, j) => `<li class="aq" data-j="${j}"><p>${q.t}</p>${q.choices ? `<span class="chs">${q.choices.map((ch, k) => `<button class="ch" data-ak="${k}">${ch}</button>`).join('')}</span>` : `<input class="inp" inputmode="decimal" autocomplete="off" aria-label="Réponse ${j + 1}">`}<span class="afb" aria-live="polite"></span></li>`).join('')}</ol><div class="ex-act"><button class="btn" data-auto-check>Vérifier</button><span class="score"></span></div></article>`; };
+  const autoApp = c => { if (!window.MCVA) return ''; const seed = AUTOS[c.id] != null ? AUTOS[c.id] : (AUTOS[c.id] = seedFor(c.id + '-auto')), qs = window.MCVA.gen(c.id, seed, 10);
+    return `<article class="auto c-${c.col}" data-c="${c.id}"><div class="ex-h"><span class="num2">⚡</span><span class="ex-t">Automatismes du brevet · 10 minutes, sans calculatrice</span><button class="btn sm ghost" data-auto-new>🔄 Nouvelles questions</button><button class="btn sm ghost" data-auto-man>📖 Celles du manuel</button></div><p class="cons">Comme la partie 1 du brevet : les automatismes du chapitre, puis d’autres automatismes. Réponds de tête, puis vérifie.</p><ol class="auto-q">${qs.map((q, j) => `<li class="aq" data-j="${j}"><p>${q.t}</p>${q.choices ? `<span class="chs">${q.choices.map((ch, k) => `<button class="ch" data-ak="${k}">${ch}</button>`).join('')}</span>` : `<input class="inp" inputmode="decimal" autocomplete="off" aria-label="Réponse ${j + 1}">`}<span class="afb" aria-live="polite"></span></li>`).join('')}</ol><div class="ex-act"><button class="btn" data-auto-check>Vérifier</button><span class="score"></span></div></article>`; };
   /* ---------- « Mécanique » : quatre petits calculs sans contexte pour chaque notion ---------- */
-  const fnv = t => { let h = 2166136261; for (const ch of t) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
   const MSEED = {};
-  const mechSet = (c, n) => { const k = c.id + '.' + n; if (!(window.MCVT && window.MCVT.MECH && window.MCVT.MECH[k])) return null; return window.MCVT.mech(c.id, n, MSEED[k] != null ? MSEED[k] : fnv(`${c.id}-m${n}`)); };
+  const mechSet = (c, n) => { const k = c.id + '.' + n; if (!(window.MCVT && window.MCVT.MECH && window.MCVT.MECH[k])) return null; return window.MCVT.mech(c.id, n, MSEED[k] != null ? MSEED[k] : (MSEED[k] = seedFor(`${c.id}-m${n}`))); };
   const mechApp = (c, n) => { const m = mechSet(c, n); if (!m) return '';
-    return `<article class="mech3 c-${c.col}" data-c="${c.id}" data-n="${n}"><div class="ex-h"><span class="mech-b">🔧 Mécanique</span><span class="ex-t">${m.titre}</span><span class="lcref">notion ${n}</span><button class="btn sm ghost" data-mech-new>🔄 Autres calculs</button></div><p class="cons">${m.consigne}</p><ol class="mech-l">${m.items.map((it, j) => `<li class="mq3" data-j="${j}"><span class="mq"><b>${it.k}.</b> ${it.t}</span><input class="inp" autocomplete="off" aria-label="Réponse ${it.k}" placeholder="ma réponse"><span class="mfb" aria-live="polite"></span></li>`).join('')}</ol><div class="ex-act"><button class="btn" data-mech-check>✔️ Je vérifie</button><span class="score"></span></div></article>`; };
+    return `<article class="mech3 c-${c.col}" data-c="${c.id}" data-n="${n}"><div class="ex-h">${exNum(c, 'm' + n) ? `<span class="num2">${exNum(c, 'm' + n)}</span>` : ''}<span class="mech-b">🔧 Mécanique</span><span class="ex-t">${m.titre}</span><span class="lcref">notion ${n}</span><button class="btn sm ghost" data-mech-new>🔄 Autres calculs</button><button class="btn sm ghost" data-mech-man>📖 Ceux du manuel</button></div><p class="cons">${m.consigne}</p><ol class="mech-l">${m.items.map((it, j) => `<li class="mq3" data-j="${j}"><span class="mq"><b>${it.k}.</b> ${it.t}</span><input class="inp" autocomplete="off" aria-label="Réponse ${it.k}" placeholder="ma réponse"><span class="mfb" aria-live="polite"></span></li>`).join('')}</ol><div class="ex-act"><button class="btn" data-mech-check>✔️ Je vérifie</button><span class="score"></span></div></article>`; };
   /* 'ok' : réponse juste ; 'ko' : fausse ; 'cmp' : écriture libre, à comparer avec la correction.
      La lecture des écritures (moins, /, ×, ^, x ou X, phrases, unités) est faite par shared/answer.js (MCVR). */
   const mechJudge = (it, s) => window.MCVR.judgeItem(it, s);
-  document.addEventListener('click', e => { const t = e.target.closest('[data-mech-check],[data-mech-new]'); if (!t) return; const card = t.closest('.mech3'), c = byId[card.dataset.c], n = +card.dataset.n;
-    if (t.hasAttribute('data-mech-new')) { MSEED[c.id + '.' + n] = rnd9(); const tmp = document.createElement('div'); tmp.innerHTML = mechApp(c, n); const nc = tmp.firstElementChild; card.replaceWith(nc); if (window.MCmathrun) window.MCmathrun.run(nc); return; }
+  document.addEventListener('click', e => { const t = e.target.closest('[data-mech-check],[data-mech-new],[data-mech-man]'); if (!t) return; const card = t.closest('.mech3'), c = byId[card.dataset.c], n = +card.dataset.n;
+    if (t.hasAttribute('data-mech-new') || t.hasAttribute('data-mech-man')) { MSEED[c.id + '.' + n] = t.hasAttribute('data-mech-man') ? fnv(`${c.id}-m${n}`) : rnd9(); const tmp = document.createElement('div'); tmp.innerHTML = mechApp(c, n); const nc = tmp.firstElementChild; card.replaceWith(nc); if (window.MCmathrun) window.MCmathrun.run(nc); return; }
     const m = mechSet(c, n); let ok = 0;
     $$('.mq3', card).forEach((li, j) => { const it = m.items[j], r = mechJudge(it, $('.inp', li).value); li.classList.remove('ok', 'ko', 'cmp'); li.classList.add(r); if (r === 'ok') ok++;
       $('.mfb', li).innerHTML = r === 'ok' ? '✅' : r === 'cmp' ? `🔎 Compare avec : <span class="sol">${it.a}</span>` : `❌ <span class="sol">${it.a}</span>`; });
     $('.score', card).textContent = `${ok} bonne${ok > 1 ? 's' : ''} réponse${ok > 1 ? 's' : ''} sur 4`; if (window.MCmathrun) window.MCmathrun.run(card); });
   document.addEventListener('input', e => { if (e.target.id === 'glo-q') { GLO.q = e.target.value; $('#glo-list').innerHTML = gloList(); } });
-  document.addEventListener('click', e => { const ak = e.target.closest('.aq [data-ak]'); if (ak) { $$('.ch', ak.parentNode).forEach(b => b.classList.toggle('sel', b === ak)); return; } const t = e.target.closest('[data-auto-check],[data-auto-new]'); if (!t) return; const card = t.closest('.auto'), cid = card.dataset.c;
-    if (t.hasAttribute('data-auto-new')) { AUTOS[cid] = rnd9(); const tmp = document.createElement('div'); tmp.innerHTML = autoApp(byId[cid]); card.replaceWith(tmp.firstElementChild); return; }
+  document.addEventListener('click', e => { const ak = e.target.closest('.aq [data-ak]'); if (ak) { $$('.ch', ak.parentNode).forEach(b => b.classList.toggle('sel', b === ak)); return; } const t = e.target.closest('[data-auto-check],[data-auto-new],[data-auto-man]'); if (!t) return; const card = t.closest('.auto'), cid = card.dataset.c;
+    if (t.hasAttribute('data-auto-new') || t.hasAttribute('data-auto-man')) { AUTOS[cid] = t.hasAttribute('data-auto-man') ? fnv(cid + '-auto') : rnd9(); const tmp = document.createElement('div'); tmp.innerHTML = autoApp(byId[cid]); card.replaceWith(tmp.firstElementChild); return; }
     const qs = window.MCVA.gen(cid, AUTOS[cid], 10); let ok = 0;
     $$('.aq', card).forEach((li, j) => { const q = qs[j]; let good; if (q.choices) { const sel = $('.ch.sel', li); good = !!sel && +sel.dataset.ak === q.ok; } else { good = window.MCVR.judgeNum({ v: q.v, tol: q.tol, u: window.MCVR.unitFromText(q.a) }, $('.inp', li).value).ok; }
       li.classList.toggle('ok', good); li.classList.toggle('ko', !good); $('.afb', li).innerHTML = good ? '✅' : `❌ <span class="sol">${q.a}</span>`; if (good) ok++; });
@@ -103,11 +201,15 @@
 
   /* ---------- 1. départ : la référence, puis un document interactif ---------- */
   let DEP = null;
-  function departView(c) {
-    const seed = rnd9(), d = TR.dep(c.depart, seed);
+  /* ouverture du chapitre (p. 9 du manuel, en haut) : la référence de pop culture, la question, le plan, les objectifs */
+  function openingApp(c) {
+    return `<article class="au3 c-${c.col}"><div class="au3-sc">${c.scene}</div><div class="au3-t"><p class="au3-k">🎬 La référence <span class="mt-r">${c.metier.roles.map(r => `<span>${r}</span>`).join('')}</span></p><p>${c.travail.question}</p><p class="small">${c.metier.txt}</p><div class="plan">${c.parties.map((p, k) => `<p class="plan-p"><span class="plan-l">${'ABCDE'[k]}</span><span><b>${p.t}</b><br><small>${p.n.map(j => `${j}. ${c.notions[j - 1].titre}`).join(' · ')}</small></span></p>`).join('')}</div><ul class="objs">${c.objectifs.map(o => `<li>🎯 ${o}</li>`).join('')}</ul></div></article>`;
+  }
+  /* point de départ (p. 9 du manuel, en bas) : un document, 5 questions */
+  function depApp(c, manuel) {
+    const seed = manuel === true ? fnv(c.id + '-dep') : manuel === false ? rnd9() : seedFor(c.id + '-dep'), d = TR.dep(c.depart, seed);
     DEP = { c, d, got: {} };
-    return `<article class="au3 c-${c.col}"><div class="au3-sc">${c.scene}</div><div class="au3-t"><p class="au3-k">🎬 La référence <span class="mt-r">${c.metier.roles.map(r => `<span>${r}</span>`).join('')}</span></p><p>${c.travail.question}</p><p class="small">${c.metier.txt}</p><div class="plan">${c.parties.map((p, k) => `<p class="plan-p"><span class="plan-l">${'ABCDE'[k]}</span><span><b>${p.t}</b><br><small>${p.n.map(j => `${j}. ${c.notions[j - 1].titre}`).join(' · ')}</small></span></p>`).join('')}</div><ul class="objs">${c.objectifs.map(o => `<li>🎯 ${o}</li>`).join('')}</ul></div></article>${pontApp(c)}
-      <article class="dep c-${c.col}" id="dep"><div class="ex-h"><span class="num2">🚀</span><span class="ex-t">Point de départ · ${d.titre}</span>${pgChip(c, 'dep')}<button class="btn sm ghost" data-newdep>🔄 Nouveau document</button></div>
+    return `<article class="dep c-${c.col}" id="dep"><div class="ex-h"><span class="num2">🚀</span><span class="ex-t">Point de départ · ${d.titre}</span>${pgChip(c, 'dep')}<button class="btn sm ghost" data-newdep>🔄 Nouveau document</button><button class="btn sm ghost" data-mandep>📖 Celui du manuel</button></div>
       <p class="cons">Lis le document, puis réponds. ${d.qs.some(q => q.kind === 'tap') || d.qs.some(q => q.kind === 'qcm' && hasCells(d, q)) ? 'Pour certaines questions, <b>touche directement le document</b>.' : ''}</p>
       <div class="dep-g"><div class="dep-doc" id="dep-doc">${d.doc}</div><ol class="dep-q">${d.qs.map((q, j) => `<li class="dq" data-j="${j}"><p>${q.t}</p>${q.kind === 'tap' ? `<p class="tapme">👆 Touche la bonne case du tableau.</p>` : q.kind === 'qcm' ? `<span class="chs">${q.choices.map((ch, k) => `<button class="ch" data-dk="${k}">${ch}</button>`).join('')}</span>${hasCells(d, q) ? '<p class="tapme small">… ou touche le document.</p>' : ''}` : `<span class="qa-r"><input class="inp" inputmode="decimal" autocomplete="off" aria-label="Réponse ${j + 1}"><button class="btn sm" data-dv>Vérifier</button></span>`}<p class="qa-fb" aria-live="polite"></p></li>`).join('')}</ol></div>
       <p class="score" id="dep-score"></p></article>`;
@@ -132,26 +234,7 @@
       <div class="tp tp-retiens" hidden><div class="lc-r"><span class="lc-t">📌 Je retiens</span>${nt.retiens}</div><div class="att">⚠️ <b>Attention</b> · ${nt.attention}</div></div>
       <div class="tp tp-amoi" hidden><span class="t3">✏️ À moi</span><ol class="amoi">${nt.amoi.map(([q, a], k) => `<li><p>${q}</p><p class="qa-r"><input class="inp" autocomplete="off" aria-label="Ma réponse ${k + 1}" placeholder="ma réponse"><button class="btn sm ghost" data-amoi="${k}">Voir la réponse</button></p><p class="amoi-a" hidden>💬 ${a}</p></li>`).join('')}</ol></div>
       <div class="ex-act"><button class="btn" data-temps="${i + 1}">${TEMPS[1][1]} ▶</button><button class="btn ghost" data-tout="${i + 1}">Tout afficher</button><span class="tpc">1 / 5</span></div></article>`;
-  function notionsView(c) {
-    const N = c.notions.length, lcOf = lc => (lc >= 1 && lc <= N ? lc : N);
-    const ex = n => c.entraine.map((e, i) => [e, i]).filter(([e]) => lcOf(+e.lc) === n);
-    const sc = n => (c.scratch || []).map((sx, j) => [sx, j]).filter(([sx]) => lcOf(+sx.lc) === n);
-    const blocks = c.notions.map((nt, i) => {
-      const n = i + 1, es = ex(n), ss = sc(n);
-      const exh = es.length || ss.length ? `<div class="nx-h c-${c.col}"><span class="nx-t">✏️ Je m’entraîne · notion ${n}</span><span class="nx-s">${es.length + ss.length} exercice${es.length + ss.length > 1 ? 's' : ''}</span></div>` : '';
-      const nxt = n < N ? `<a class="btn ghost nx-next" href="#nt${n + 1}" data-goto="nt${n + 1}"><span>Notion ${n + 1} : ${c.notions[n].titre} ↓</span></a>` : '';
-      return leconArt(c, nt, i) + mechApp(c, n) + exh + es.map(([e, k]) => trCard(c, e, k)).join('') + ss.map(([sx, j]) => scratchCard(c, sx, c.entraine.length + j)).join('') + (nxt ? `<p class="nx-nav">${nxt}</p>` : '');
-    }).join('');
-    const mots = `<article class="mk c-${c.col}"><div class="lc-h"><span class="lc-n">🔤</span>Les mots à connaître</div><table class="tbl mkt3"><tr><th>Le mot</th><th>Ce que ça veut dire</th><th>En exemple</th></tr>${c.mots.map(r => `<tr><td class="mk-w">${r[0]}</td><td>${r[1]}</td><td class="mk-x">« ${r[2]} »</td></tr>`).join('')}</table></article>`;
-    return `<p class="hint">On avance notion après notion : je lis la question, je découvre la méthode étape par étape, puis je m’entraîne tout de suite sur cette notion. Le numéro 📖 indique la page du manuel imprimé.</p>` + blocks + autoApp(c) + mots;
-  }
-  /* à la fin d’un onglet : on propose l’étape suivante du chapitre, pas le chapitre suivant */
-  function nextStep(c, tab) {
-    const k = TABS.findIndex(t => t[0] === tab), nx = TABS[k + 1];
-    const chap = `<p class="chnav2">${c.n > 1 ? `<a href="#/${CH[c.n - 2].id}">← Chapitre ${c.n - 1}</a>` : '<span></span>'}${c.n < CH.length ? `<a href="#/${CH[c.n].id}">Chapitre ${c.n + 1} →</a>` : ''}</p>`;
-    if (nx) return `<nav class="nextstep c-${c.col}"><p>Étape suivante du chapitre</p><a class="btn big" href="#/${c.id}/${nx[0]}">${nx[1]} →</a></nav>`;
-    return `<nav class="nextstep c-${c.col}"><p>Chapitre ${c.n} terminé ? Bravo !</p><a class="btn big" href="#/${c.id}/depart">↺ Revoir le chapitre</a></nav>${chap}`;
-  }
+  const motsApp = c => `<article class="mk c-${c.col}"><div class="lc-h"><span class="lc-n">🔤</span>Les mots à connaître</div><table class="tbl mkt3"><tr><th>Le mot</th><th>Ce que ça veut dire</th><th>En exemple</th></tr>${c.mots.map(r => `<tr><td class="mk-w">${r[0]}</td><td>${r[1]}</td><td class="mk-x">« ${r[2]} »</td></tr>`).join('')}</table></article>`;
   function showTemps(art, all) {
     const tps = $$('.tp', art), N = TEMPS.length, n = all ? N : Math.min(N, (+art.dataset.t || 1) + 1);
     tps.forEach((tp, k) => { if (k < n && tp.hidden) { tp.hidden = false; if (tp.classList.contains('tp-methode')) playVis(tp); } });
@@ -186,19 +269,19 @@
 
   /* ---------- 4. s’entraîner : supports visuels générés ---------- */
   const SEEDS = {};
-  const genOf = (c, e) => { const k = c.id + e.id; if (!SEEDS[k]) SEEDS[k] = rnd9(); return TR.tr(e.gen, SEEDS[k]); };
+  const genOf = (c, e) => { const k = c.id + e.id; if (SEEDS[k] == null) SEEDS[k] = seedFor(c.id + '-' + e.id); return TR.tr(e.gen, SEEDS[k]); };
   const nivB = e => e.niv ? `<span class="niv niv-${e.niv > 0 ? 'd' : 'a'}">${e.niv > 0 ? '🚀 Défi' : '🌱 Guidé'}</span>` : '';
   const nivNote = (e, n) => `<p class="niv-n">${e.niv > 0 ? `Tu as réussi l’exercice ${n} ? Voici le même thème, avec un défi en plus.` : `Si l’exercice ${n} te résiste, commence ici : même thème, nombres plus simples, début déjà fait.`}</p>`;
   function trCard(c, e, i) {
     const g = genOf(c, e), best = ((prog()[c.id] || {})[e.id] || {}).best;
     const inline = new Set(g.items.filter(it => g.support.includes(`data-k="${it.k}"`)).map(it => it.k));
     const below = g.items.filter(it => !inline.has(it.k));
-    return `<article class="ex2 tr c-${c.col}" id="ex-${e.id}" data-c="${c.id}" data-e="${e.id}" data-h="0"><div class="ex-h"><span class="num2">${i + 1}</span>${nivB(e)}<span class="ex-t">${g.titre}</span><span class="lcref">notion ${e.lc}</span>${pgChip(c, 'x', e.id)}${best != null ? `<span class="best">★ ${best}/${g.items.length}</span>` : ''}</div>${e.niv ? nivNote(e, trAll(c).findIndex(x => x.id === e.base) + 1) : ''}<p class="cons">${g.consigne}</p>
+    return `<article class="ex2 tr c-${c.col}" id="ex-${e.id}" data-c="${c.id}" data-e="${e.id}" data-h="0"><div class="ex-h"><span class="num2">${exNum(c, e.id) || i + 1}</span>${nivB(e)}<span class="ex-t">${g.titre}</span><span class="lcref">notion ${e.lc}</span>${pgChip(c, 'x', e.id)}${best != null ? `<span class="best">★ ${best}/${g.items.length}</span>` : ''}</div>${e.niv ? nivNote(e, trAll(c).findIndex(x => x.id === e.base) + 1) : ''}<p class="cons">${g.consigne}</p>
       <div class="sup">${g.support}</div>${below.length ? `<div class="its3">${below.map(it => `<div class="it3" data-k="${it.k}"><b>${it.k}.</b>${it.qcm ? `<span class="chs">${it.qcm.choices.map((ch, k) => `<button class="ch" data-k="${k}">${ch}</button>`).join('')}</span>` : `<input class="inp" inputmode="decimal" autocomplete="off" aria-label="Réponse ${it.k}">`}<span class="itfb" aria-live="polite"></span></div>`).join('')}</div>` : ''}
-      <div class="ex-act"><button class="btn" data-check>Vérifier</button><button class="btn ghost" data-hint>💡 Indice 1</button><button class="btn ghost" data-new>🔄 Nouveaux nombres</button><span class="score"></span></div><div class="hints"></div><div class="fbs" aria-live="polite"></div></article>`;
+      <div class="ex-act"><button class="btn" data-check>Vérifier</button><button class="btn ghost" data-hint>💡 Indice 1</button><button class="btn ghost" data-new>🔄 Nouveaux nombres</button><button class="btn ghost" data-man>📖 Nombres du manuel</button><span class="score"></span></div><div class="hints"></div><div class="fbs" aria-live="polite"></div></article>`;
   }
   /* Je programme avec Scratch : lire un programme, répondre */
-  const scratchCard = (c, sx, i) => `<article class="ex2 scr c-${c.col}"><div class="ex-h"><span class="num2">${i + 1}</span><span class="ex-t">🐱 Je programme · ${sx.titre}</span><span class="lcref">notion ${sx.lc}</span></div><p class="cons">${sx.texte}</p><div class="scr-g">${sx.svg}<ol class="amoi">${sx.qs.map(([q, a], k) => `<li><p>${q}</p><p class="qa-r"><input class="inp" autocomplete="off" aria-label="Ma réponse ${k + 1}" placeholder="ma réponse"><button class="btn sm ghost" data-amoi="${k}">Voir la réponse</button></p><p class="amoi-a" hidden>💬 ${a}</p></li>`).join('')}</ol></div><p class="small">Tu peux tester ce programme sur scratch.mit.edu, ou dans l’éditeur Scratch installé au collège.</p></article>`;
+  const scratchCard = (c, sx, i) => `<article class="ex2 scr c-${c.col}"><div class="ex-h"><span class="num2">${exNum(c, 's' + (i + 1)) || i + 1}</span><span class="ex-t">🐱 Je programme · ${sx.titre}</span><span class="lcref">notion ${sx.lc}</span></div><p class="cons">${sx.texte}</p><div class="scr-g">${sx.svg}<ol class="amoi">${sx.qs.map(([q, a], k) => `<li><p>${q}</p><p class="qa-r"><input class="inp" autocomplete="off" aria-label="Ma réponse ${k + 1}" placeholder="ma réponse"><button class="btn sm ghost" data-amoi="${k}">Voir la réponse</button></p><p class="amoi-a" hidden>💬 ${a}</p></li>`).join('')}</ol></div><p class="small">Tu peux tester ce programme sur scratch.mit.edu, ou dans l’éditeur Scratch installé au collège.</p></article>`;
   const metierCard = c => { const m = c.metier.job; return `<article class="mt3a c-${c.col}"><h3>🧑‍🔧 Les maths dans un contexte professionnel</h3><p><b>${m.nom}</b> · ${m.fait}</p><p>📐 <b>Ses maths</b> · ${m.maths}</p><p class="small"><b>Après la 3e</b> · ${m.apres.join(' · ')}</p></article>`; };
   /* les cases lettrées du support deviennent des champs de saisie */
   function mountTr(card) {
@@ -263,19 +346,19 @@
   let EV = null;
   const bestOf = key => { const p = prog(); return ((p[key[0]] || {})[key[1]] || {}).best; };
   /* une copie : e = { titre, lieu, grille, auto, exos, redac }, min = durée en minutes */
-  function copie(e, col, key, kicker, min) {
+  function copie(e, col, key, kicker, min, pg) {
     const all = [...e.auto, ...e.exos.flatMap(x => x.qs)], per = {}; all.forEach(q => { per[q.comp] = (per[q.comp] || 0) + q.pts; }); per.com = (per.com || 0) + e.redac;
     const best = bestOf(key); let k = 0;
     EV = { e, key, got: {}, done: false, t0: null, min, total: all.reduce((a, q) => a + q.pts, 0) + e.redac };
     const qHtml = (q, id) => `<div class="qa evq2" data-k="${id}"><p class="qa-q"><b>${id + 1}.</b> ${q.t} <span class="cp2 cp-${q.comp}">${CPS[q.comp]}</span> <span class="evpts">${pts(q.pts)}</span></p><div class="qa-r">${q.choices ? `<span class="chs">${q.choices.map((ch, j) => `<button class="ch" data-k="${j}">${ch}</button>`).join('')}</span>` : q.v != null ? `${q.lab ? `<span class="qa-l">${q.lab}</span>` : ''}<input class="inp" inputmode="decimal" autocomplete="off" aria-label="Réponse ${id + 1}" placeholder="ma réponse">` : `<textarea class="inp txt" rows="2" aria-label="Réponse rédigée ${id + 1}" placeholder="J’écris ma réponse"></textarea>`}</div><div class="evfb" aria-live="polite"></div></div>`;
     return `<section class="evh2 c-${col}"><p class="evk">${kicker}</p><h2>${esc(e.titre)}</h2><p>${e.lieu ? esc(e.lieu) + ' · ' : ''}durée : ${min >= 60 ? (min / 60) + ' h' : min + ' min'} · partie 1 sans calculatrice, partie 2 avec la calculatrice</p><table class="tbl evg3"><tr><th>Compétence</th><th>Ce que je sais faire</th><th>Points</th></tr>${ORD.filter(o => per[o]).map(o => `<tr><td><span class="cp2 cp-${o}">${CPS[o]}</span></td><td class="tl">${e.grille[o]}</td><td>${pts(per[o])}</td></tr>`).join('')}</table><p class="evbar"><button class="btn sm" data-chrono>⏱️ Lancer le chrono (${min >= 60 ? (min / 60) + ' h' : min + ' min'})</button><span id="ev-timer" hidden></span>${best != null ? `<span class="best">★ meilleure note : ${fr2(best)} / 20</span>` : ''}</p></section>`
-      + `<article class="evx2 c-${col}"><div class="ex-h"><span class="num2">1</span><span class="ex-t">Partie 1 · Automatismes · sans calculatrice</span><span class="lcref">${pts(e.auto.reduce((a, q) => a + q.pts, 0))}</span></div><p class="small">Réponds sans justifier.</p>${e.auto.map(q => qHtml(q, k++)).join('')}</article>`
+      + `<article class="evx2 c-${col}"><div class="ex-h"><span class="num2">1</span><span class="ex-t">Partie 1 · Automatismes · sans calculatrice</span><span class="lcref">${pts(e.auto.reduce((a, q) => a + q.pts, 0))}</span>${pg && pg.au ? `<span class="pgref">📖 p. ${pg.au}</span>` : ''}</div><p class="small">Réponds sans justifier.</p>${e.auto.map(q => qHtml(q, k++)).join('')}</article>`
       + `<p class="ev-p2a">Partie 2 · Problèmes · calculatrice autorisée · justifie tes réponses</p>`
-      + e.exos.map((x, i) => `<article class="evx2 c-${col}"><div class="ex-h"><span class="num2">${i + 1}</span><span class="ex-t">Exercice ${i + 1} · ${x.t}</span><span class="lcref">${pts(x.qs.reduce((a, b) => a + b.pts, 0))}</span></div>${x.intro ? `<div class="stmt">${x.intro}</div>` : ''}${x.qs.map(q => qHtml(q, k++)).join('')}</article>`).join('')
+      + e.exos.map((x, i) => `<article class="evx2 c-${col}"><div class="ex-h"><span class="num2">${i + 1}</span><span class="ex-t">Exercice ${i + 1} · ${x.t}</span><span class="lcref">${pts(x.qs.reduce((a, b) => a + b.pts, 0))}</span>${pg && pg.exos && pg.exos[i] ? `<span class="pgref">📖 p. ${pg.exos[i]}</span>` : ''}</div>${x.intro ? `<div class="stmt">${x.intro}</div>` : ''}${x.qs.map(q => qHtml(q, k++)).join('')}</article>`).join('')
       + `<p class="evred2">✍️ <b>Rédaction · ${pts(e.redac)}</b> · phrases complètes, calculs posés, unités, résultats encadrés. Tu t’auto-évalues après avoir rendu ta copie.</p>`
       + `<div class="ex-act evact"><button class="btn" data-ev="rendre">📝 Rendre ma copie</button><button class="btn ghost" data-ev="again" hidden>🔄 Recommencer</button></div><section class="evres" id="ev-res" hidden></section>`;
   }
-  const evalView = c => copie({ ...c.eval, titre: c.titre }, c.col, [c.id, 'ev'], '🎯 S’évaluer au format du brevet · série professionnelle · noté sur 20 ' + pgChip(c, 'ev'), 55);
+  const evalView = c => copie({ ...c.eval, titre: c.titre }, c.col, [c.id, 'ev'], '🎯 S’évaluer au format du brevet · série professionnelle · noté sur 20 ' + pgChip(c, 'ev'), 55, { au: findPg(c, 'evx', c.id + '-au'), exos: c.eval.exos.map((x, i) => findPg(c, 'evx', c.id + '-ev' + i)) });
   const evQs = () => [...EV.e.auto, ...EV.e.exos.flatMap(x => x.qs)];
   function evScore() {
     const qs = evQs(), per = {}; let tot = 0, pending = 0;
@@ -364,11 +447,12 @@
     const t = e.target.closest('button, [data-say]'); if (!t) return;
     if (t.dataset.gmode) { GLO.mode = t.dataset.gmode; $$('[data-gmode]').forEach(b => { b.classList.toggle('on', b === t); b.setAttribute('aria-pressed', b === t); }); $('#glo-list').innerHTML = gloList(); return; }
     if (t.dataset.say) { const el = $(t.dataset.say); if (el) { const cl = el.cloneNode(true); cl.querySelectorAll('.kx').forEach(k => k.replaceWith(' ' + (k.dataset.t || '') + ' ')); cl.querySelectorAll('.say, .t3').forEach(b => b.remove()); speak(cl.textContent); } return; }
+    if (t.dataset.nombres) { store.set('modeAlea', t.dataset.nombres === 'alea'); [SEEDS, MSEED, AUTOS].forEach(o => Object.keys(o).forEach(k => delete o[k])); render(); return; }
     if (t.hasAttribute('data-sais')) { const b = $('.saisbox'); b.hidden = !b.hidden; return; }
     // départ
     if (t.dataset.dk != null && DEP) { const li = t.closest('.dq'), j = +li.dataset.j, q = DEP.d.qs[j], ok = +t.dataset.dk === q.ok; $$('.ch', li).forEach(b => b.classList.toggle('sel', b === t)); depAnswer(j, ok, ok ? `${bravo()} ${q.a !== q.choices[q.ok] ? `(${q.a})` : ''}` : '❌ Pas encore : relis le document.'); return; }
     if (t.hasAttribute('data-dv') && DEP) { const li = t.closest('.dq'), j = +li.dataset.j, q = DEP.d.qs[j], n = (+li.dataset.n || 0) + 1; li.dataset.n = n; const v = TR.verdict({ v: q.v, tol: q.tol }, $('.inp', li).value); depAnswer(j, v.ok, v.ok ? `${bravo()}` : n >= 2 ? `❌ Réponse : <b>${q.a}</b>` : '❌ Pas encore : relis le document et réessaie.'); return; }
-    if (t.hasAttribute('data-newdep')) { const c = byId[cur()]; const art = $('#dep'); const tmp = document.createElement('div'); tmp.innerHTML = departView(c); art.replaceWith($('#dep', tmp)); return; }
+    if (t.hasAttribute('data-newdep') || t.hasAttribute('data-mandep')) { const c = byId[cur()]; const art = $('#dep'); const tmp = document.createElement('div'); tmp.innerHTML = depApp(c, t.hasAttribute('data-mandep')); art.replaceWith($('#dep', tmp)); return; }
     // leçon
     if (t.dataset.temps) { showTemps(t.closest('.nt'), false); return; }
     if (t.dataset.tout) { showTemps(t.closest('.nt'), true); return; }
@@ -386,7 +470,7 @@
       if (t.hasAttribute('data-check')) { checkTr(card); return; }
       if (t.hasAttribute('data-hint')) { hint(card, genOf(c, en).hints); return; }
       if (t.hasAttribute('data-sol')) { const g = genOf(c, en); $('.fbs', card).insertAdjacentHTML('beforeend', `<p class="sol">👁️ ${g.items.map(it => `${it.k}. ${it.a}`).join(' ; ')}</p>`); t.remove(); return; }
-      if (t.hasAttribute('data-new')) { SEEDS[c.id + en.id] = rnd9(); const tmp = document.createElement('div'); tmp.innerHTML = trCard(c, en, trAll(c).indexOf(en)); const nc = tmp.firstElementChild; card.replaceWith(nc); mountTr(nc); return; } }
+      if (t.hasAttribute('data-new') || t.hasAttribute('data-man')) { SEEDS[c.id + en.id] = t.hasAttribute('data-man') ? fnv(c.id + '-' + en.id) : rnd9(); const tmp = document.createElement('div'); tmp.innerHTML = trCard(c, en, trAll(c).indexOf(en)); const nc = tmp.firstElementChild; card.replaceWith(nc); mountTr(nc); return; } }
     // problèmes
     const pb = t.closest('.pb');
     if (pb) { const c = byId[pb.dataset.c], p = findP(c, pb.dataset.p);

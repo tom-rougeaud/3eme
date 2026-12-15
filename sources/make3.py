@@ -19,11 +19,19 @@ async def render(name, pdf):
         await pg.wait_for_function('window.__result', timeout=900000)
         res = await pg.evaluate('window.__result')
         if name == 'eleve':
+            # ordre exact des blocs de chaque page du manuel (sert à l’appli : « page X du manuel », même déroulé)
             res['_blocks'] = await pg.evaluate('''() => { const o = []; [...document.querySelectorAll('#out .page')].forEach((p, i) => { p.querySelectorAll('.blk').forEach(b => {
-                if (b.classList.contains('nt4') && b.dataset.lcn) o.push([i + 1, 'n', b.dataset.lcn]);
-                if (b.dataset.eid) o.push([i + 1, 'x', b.dataset.eid]);
-                if (b.classList.contains('evh')) o.push([i + 1, 'ev', '']);
-                if (b.classList.contains('dep3')) o.push([i + 1, 'dep', '']);
+                const c = b.classList, num = () => { const n = b.querySelector('.exh .num'); return n ? n.textContent.trim() : ''; };
+                if (c.contains('op3')) o.push([i + 1, 'op', '']);
+                else if (c.contains('dep3')) o.push([i + 1, 'dep', '']);
+                else if (c.contains('nt4') && b.dataset.lcn) o.push([i + 1, 'n', b.dataset.lcn]);
+                else if (b.dataset.eid && !c.contains('pool')) o.push([i + 1, 'x', b.dataset.eid, num()]);
+                else if (c.contains('palh')) o.push([i + 1, 'rs', '']);
+                else if (c.contains('mt3')) o.push([i + 1, 'job', '']);
+                else if (c.contains('sais3')) o.push([i + 1, 'point', '']);
+                else if (c.contains('optend')) o.push([i + 1, 'bilan', '']);
+                else if (c.contains('evh')) o.push([i + 1, 'ev', '']);
+                else if (c.contains('evx') && b.dataset.det) o.push([i + 1, 'evx', b.dataset.det]);
             }); }); return o; }''')
         await pg.pdf(path=str(pdf), prefer_css_page_size=True, print_background=True, tagged=True)
         await b.close()
@@ -68,6 +76,19 @@ def split(pdf, res, log):
         with open(dst, 'wb') as f: w.write(f)
         print(f"  chapitre {c['n']} : pages {a} à {b} → {dst.name}")
 
+def write_pages(res, log):
+    """content/pages3.json : pour chaque chapitre, la liste des pages du manuel avec leur contenu, dans l’ordre.
+    L’appli lit ce fichier pour suivre exactement le déroulé du manuel (page, numéros d’exercices)."""
+    S = res['secs']; ids = [c['id'] for c in log['chapitres']]; out = {'total': res['pages'], 'pont': S.get('pont'), 'dnb': S.get('dnb'), 'rep': S.get('rep'), 'glo': S.get('glo'), 'ch': {}}
+    for i, cid in enumerate(ids):
+        a = S[cid]; b = (S[ids[i + 1]] - 1) if i + 1 < len(ids) else (S.get('dnb') or S['rep']) - 1
+        pages = {}
+        for blk in res['_blocks']:
+            if a <= blk[0] <= b: pages.setdefault(str(blk[0]), []).append(blk[1:])
+        out['ch'][cid] = {'debut': a, 'fin': b, 'pages': pages}
+    (HERE / 'content' / 'pages3.json').write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding='utf-8')
+    print('  content/pages3.json écrit')
+
 async def main():
     subprocess.run(['node', 'gen3.js'], check=True, cwd=HERE)
     if '--html' in sys.argv: return
@@ -82,7 +103,7 @@ async def main():
         for e in res['errors'][:40]: print('  ✗', e); ok = False
         for e in res['warnings'][:20]: print('  ⚠', e)
         meta(pdf, title, res, log, kind == 'prof')
-        if kind == 'eleve': split(pdf, res, log)
+        if kind == 'eleve': split(pdf, res, log); write_pages(res, log)
     if '--eleve' not in sys.argv or True:
         for name, dst, title, prof in [('sujets', B / 'chapitres' / 'maths-3e-serie-pro-sujets-brevet.pdf', 'Trois sujets blancs du brevet', False),
                                        ('glossaire', B / 'glossaire-3e-serie-pro.pdf', 'Glossaire visuel', False),

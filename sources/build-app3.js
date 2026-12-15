@@ -28,13 +28,8 @@ const DECO = `<svg viewBox="0 0 840 300" preserveAspectRatio="xMidYMid slice" xm
 const DNB = require('./content/dnb3')(chk).map(sj => ({ id: sj.id, titre: sj.titre, grille: sj.grille, redac: sj.redac, lieu: '', auto: sj.auto.map(qv), exos: sj.exos.map(x => ({ t: x.t, intro: x.intro, qs: x.qs.map(qv) })) }));
 if (errs) { console.error(errs + ' erreur(s) dans les sujets blancs'); process.exit(1); }
 const PDFDNB = 'pdf/chapitres/maths-3e-serie-pro-sujets-brevet.pdf', HASDNB = fs.existsSync(path.join(path.dirname(OUT), PDFDNB));
-/* pages du manuel imprimé : relevées pendant la pagination du PDF (make3.py) */
-const PAGES = (() => { try {
-  const R = JSON.parse(rd('build/eleve.result.json')), st = CH.map(c => R.secs[c.id]); const out = {};
-  CH.forEach(c => { out[c.id] = { n: {}, x: {} }; });
-  (R._blocks || []).forEach(([pg, k, id]) => { let ci = -1; st.forEach((s, i) => { if (s && pg >= s) ci = i; }); if (ci < 0) return; const o = out[CH[ci].id];
-    if (k === 'n') o.n[id] = o.n[id] || pg; else if (k === 'x') { const m = id.match(/^c\d+-(.+)$/); if (m && !o.x[m[1]]) o.x[m[1]] = pg; } else if (!o[k]) o[k] = pg; });
-  return out; } catch (e) { return {}; } })();
+/* pages du manuel imprimé : content/pages3.json, écrit par make3.py à chaque fabrication du PDF (page de chaque notion, exercice, évaluation…) */
+const PAGES = (() => { try { return JSON.parse(rd('content/pages3.json')); } catch (e) { console.error('⚠ content/pages3.json absent : lancer python3 make3.py --eleve'); return {}; } })();
 const DATA = { version: '1.0 · octobre 2026', pdf: HASPDF ? PDF : '', pdfch: HASCH ? PDFCH : '', pdfdnb: HASDNB ? PDFDNB : '', deco: DECO, pages: PAGES, chapitres: CH.map(slim), dnb: DNB };
 
 /* l’appli n’affiche pas les réponses dans les pointillés : on vide les attributs data-a */
